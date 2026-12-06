@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: vague-portfolio-todo-app
+expected_outcome: |
+  The head agent clarifies the unclear parts (goal, scope, hosting, what done means) or states explicit assumptions, then presents an orchestration plan with phases, an agent table with a model per agent, and waits for approval without building anything.

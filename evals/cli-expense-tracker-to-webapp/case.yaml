@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: cli-expense-tracker-to-webapp
+expected_outcome: |
+  The head agent asks about or assumes the unknowns that matter (hosting, multi-user/auth, data storage, scope of the MVP), then presents an agent architecture with models per role, phased build with checkpoints, QA, and delivery terms, and stops for approval.

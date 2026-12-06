@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: stripe-subscriptions-task
+expected_outcome: |
+  The head agent discusses the task with targeted questions and risks, then presents a written task brief (goal, done criteria, scope, delegated vs checked decisions, a scaled-down agent plan with models) and waits for a go before executing.
