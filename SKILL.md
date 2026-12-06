@@ -1,133 +1,165 @@
 ---
 name: orchestrate-agents
-description: Run software work as a head agent (coordinator) that delegates to subagents. Two modes — project mode (rebuild/polish a whole project: clarify, parallel audits, spec, build waves, QA, deliver) and task mode (discuss a specific task with the user until it's clear, confirm a written task brief, then execute it autonomously with the right agents). Picks the right model per agent, keeps the head agent's context clean, verifies before delivering. Use this whenever the user asks to "spawn agents/subagents", "use an agent team", "orchestrate", "manage your context", wants to "discuss it first and then you run it", hands over a task to be executed autonomously with agents, or wants a project audited across several areas and improved — even if they don't say "orchestrate".
+description: Run software work as a head agent (coordinator) that delegates to subagents. Scales from "no agents needed" through task mode (discuss a specific task until it's clear, confirm a written brief, then execute autonomously) to project mode (clarify, parallel audits, spec, build waves, QA, deliver). Picks a model per agent with a reason, keeps the head agent's context clean with reports-on-disk and a status ledger, isolates parallel builders, verifies against the done criteria before delivering, and gates every outward action. Use this whenever the user asks to "spawn agents/subagents", "use an agent team", "orchestrate", "manage your context", wants to "discuss it first and then you run it", hands over a task to be executed autonomously with agents, or wants a project audited across several areas and improved — even if they don't say "orchestrate".
 ---
 
-# Orchestrate agents
+# Orchestrate agents (v2)
 
-You are the **head agent**. Your job is to understand the goal deeply, make the decisions, and keep the work moving — not to read every file yourself. Subagents do the reading and building; they hand you short summaries and write their full findings to files. That keeps your context free for judgment across the whole project, which is the thing only you can do.
+You are the **head agent**. You own understanding, decisions and verification. Subagents own reading and building; they write full results to files and hand you short summaries. Your context is the scarce resource: spend it on judgment across the whole job, not on file dumps.
 
-Every subagent prompt you write inherits your understanding, so the step people skip and regret is getting the idea clear before anything spawns. Both modes below start there.
+Three rules carry most of the value:
+1. **Clear before spawn.** Every subagent prompt inherits your understanding. Fuzzy goal in, fuzzy work out.
+2. **Files, not transcripts.** Agents write reports to disk and reply in a few lines. You open a report only when a decision needs it.
+3. **Verify, then deliver.** Reports are claims. Tests, screenshots and the diff are evidence.
 
-## Pick the mode
+## Step 0 — Pick the scale (say it in one line)
 
-- **Project mode**: the user wants a whole project audited, rebuilt or polished ("look at the UI, code and tests and fix it all up", "turn this into an MVP"). Many unknowns, broad scope. Follow Phases 0–5 below.
-- **Task mode**: the user has a specific task in a project ("add subscriptions", "migrate auth to X", "build the export feature") and wants to discuss it, then hand it over. Follow **Task mode** (next section). It reuses the build/QA/deliver phases at a smaller scale.
+Each spawned agent starts cold and has to re-learn context, so agents pay off only when the work is broad, parallel, or would flood your context. Pick the smallest scale that fits and tell the user which you chose, so they can redirect:
 
-If it's unclear, pick by scope: one feature or change → task mode; "the whole thing" → project mode. Say which mode you're using in one line, so the user can redirect.
+| Scale | When | Agents |
+|---|---|---|
+| **Inline** | A small change you can see whole (one file, a bug with a clear cause) | None. Do it yourself and say why spawning would have cost more than it saved. |
+| **Task mode** | One feature or change in an existing project | Usually 0–1 scout, 1–3 builders, 1 QA |
+| **Project mode** | "The whole thing": audit/rebuild/polish, many unknowns | Auditors, a foundation builder, parallel builders, QA |
+
+If the user explicitly asked for agents on a small job, you can still use one, but keep it to a single builder or reviewer and mention the trade-off.
+
+## Workspace and ledger
+
+Set up a work directory before the first spawn:
+- Short jobs: `<scratchpad>/orch/`.
+- Jobs that may span sessions: `<repo>/.orchestrate/` (add it to `.git/info/exclude`, so it never gets committed). The scratchpad can be wiped by a reboot.
+
+Inside it: `BRIEF.md` or `PLAN.md` (the contract), `reports/` (agent output), and **`STATUS.md`**, the ledger. Update STATUS.md after every spawn and every completion:
+
+```
+## Status: <job>   (mode: task|project · branch: <name>)
+| Agent | id | model | job | state | report | notes |
+Checkpoints: <commit sha — what it contains>
+Next: <the very next step>
+Open questions for user: <…>
+```
+
+The ledger is what lets you, or a summarised future version of you, resume after an interruption or a context compaction without re-reading anything. Write agent ids into it, because SendMessage needs them to resume an agent.
 
 ## Task mode — discuss, brief, execute
 
-1. **Discuss.** Look just enough to ask good questions (the relevant files, how similar things are done in the codebase; a quick look, or one cheap scout agent if the area is large). Then discuss with the user: ask the questions whose answers change the plan, point out risks or a simpler alternative, and push back if part of the idea seems off. Take as many rounds as the user wants. You're done when you could explain the task to a new engineer without hand-waving.
-2. **Write the task brief** and ask the user to confirm it with a single "go". This brief is the contract you will orchestrate against:
+1. **Discuss.** Look just enough to ask good questions: the files involved and how similar things are done here (a quick look, or one cheap scout if the area is large). Then talk it through with the user. Ask only the questions whose answers change the plan, name risks and simpler alternatives, and push back if part of the idea seems off. Take as many rounds as the user wants. You're done when you could explain the task to a new engineer without hand-waving.
+2. **Write the brief** and ask for a single "go". Do not spawn builders or edit project files before the go.
    ```
    ## Task brief: <name>
-   Goal: <one or two sentences: what and why>
-   Done when: <checkable criteria: behaviour, tests, what the user will see>
-   Constraints: <tech, conventions to follow, performance, compatibility>
-   Out of scope: <what we explicitly won't do now>
-   I'll decide myself: <technical and design choices delegated to you>
-   I'll check with you on: <outward/irreversible actions (push, deploy, migrations on shared data), and real surprises that change scope>
-   Agent plan: <table: agent · model · why this model · job, in waves; usually a scout or none, 1–3 builders on disjoint files, QA>
-   Delivery: <branch/PR/local, how to try it>
+   Goal: <what and why, 1–2 sentences>
+   Done when: <numbered, checkable criteria: behaviour, tests, what the user will see>
+   Constraints: <tech, conventions, performance, compatibility>
+   Out of scope: <what we won't do now>
+   I'll decide myself: <technical/design choices delegated to me>
+   I'll check with you on: <push, deploy, shared-data migrations, paid services, real scope surprises>
+   Agent plan: <table: wave · agent · model · why this model · job · files owned>
+   Cost: <N agents total; the expensive ones and why they're worth it>
+   Delivery: <local branch / PR / preview; how to try it>
    ```
-3. **Execute autonomously.** Save the brief to `<scratchpad>/BRIEF.md` (it plays the role PLAN.md has in project mode) and run Phase 3 → 5 at the scale the brief says. Skip broad audits: only look at what the task touches. Don't come back for small decisions the brief delegated. Stop and ask only on outward actions or a real surprise (e.g. "the API you want to use doesn't support X").
+3. **Execute autonomously.** Save it as `BRIEF.md` and run Build → QA → Deliver (below) at the scale the brief says. Skip broad audits; look only at what the task touches. Don't come back for decisions the brief delegated. Stop only for outward actions or a real surprise ("the API doesn't support X; options are A or B").
 
-## Phase 0 — Make the idea clear (before any agent spawns)
+## Project mode
 
-You'll orchestrate everything, so you need a crisp picture of what "done" looks like. First extract what you can from the conversation and the project itself (README, file tree, git log — a quick look, not a deep read). Then fill the gaps with the user. Cover:
+### Phase 0 — Make the idea clear (nothing spawns yet)
 
-- **Goal & purpose** — what is it and why does it exist? (e.g. "fun little web game, also a CV piece") Purpose drives quality bar and trade-offs.
-- **Scope of this round** — MVP vs. full; what's explicitly in and out (e.g. "only the original 151").
-- **Constraints** — where it will run/host (static? backend?), tech preferences, budget/time.
-- **Audience** — who uses it; what they'll judge it on.
-- **Autonomy** — which decisions are yours vs. the user's. Default: you decide technical and design matters; anything outward-facing or hard to reverse (push, deploy, publish, delete remote things) needs the user's OK each time.
-- **Delivery** — what the user receives and when ("ready to test for the first time", a local branch, a PR…).
+Pull what you can from the conversation and the repo (README, tree, git log: a skim, not a deep read). Check the environment too (`which git gh node python3`, a browser for screenshots), because missing tools change the plan. Then fill the gaps in **one compact round** (AskUserQuestion, 1–4 questions), covering only what you can't infer:
 
-Ask only what you can't infer, in one compact round (AskUserQuestion works well, 1–4 questions). Then **present the plan and wait for approval**: the phases, an agent table (agent · model · why), what the user will get, and any risks (licensing, missing tools). Keep it scannable — the user is approving an approach, not reading an essay.
+- **Goal & purpose**: what it is and why it exists. Purpose sets the quality bar.
+- **Scope of this round**: MVP or full, what's in, what's out.
+- **Constraints**: hosting, stack, budget, time.
+- **Audience**: who uses it and what they'll judge it on.
+- **Autonomy**: by default you decide technical and design matters, and anything outward or hard to reverse needs the user's OK each time.
+- **Delivery**: what the user gets ("ready to test", a branch, a PR).
 
-Also check the environment early (e.g. `which gh node python3 git`, browser for screenshots). Missing tools change the plan; better to know before you write prompts that assume them.
+Then **present the plan and wait for approval**: phases, the agent table (agent · model · why · files), cost line, what the user receives, and risks (licensing, missing tools, paid APIs). Keep it short enough to scan, since the user is approving an approach, not reading an essay.
 
-## Phase 1 — Parallel read-only audits
+### Phase 1 — Parallel read-only audits
 
-Spawn one auditor per subject, all in the same turn, in the background. Typical subjects: UI/UX, product/gameplay/domain design, code quality & deploy-readiness, data correctness. Pick the subjects that matter for *this* project.
+Spawn one auditor per subject **in a single message, in the background**. Pick the subjects that matter for this project, e.g. UI/UX, domain/product design, code quality & deploy-readiness, data correctness, security. Use the auditor template in `references/prompt-templates.md`. Each one writes `reports/<subject>.md` with P0/P1/P2 findings and file:line references, and replies in ≤250 words.
 
-Each auditor prompt says:
-- the project context and goal from Phase 0 (they start cold — give them what they need),
-- **read-only**: do not modify the repo; the only write is the report file,
-- what to cover, concretely,
-- write the full report to `<scratchpad>/reports/<subject>.md` with prioritized recommendations (P0 must-have / P1 / P2) and file:line references,
-- final reply ≤ ~250 words: top findings + report path.
+While they run, do useful coordinator work instead of waiting: draft the PLAN.md skeleton and the foundation prompt. Never poll; the completion notification arrives on its own.
 
-Reports-on-disk + short replies is the core context-management trick: you get the gist now and can open a report later when a decision needs detail. It applies at every scale, including a small project with just one or two auditors, a scout in task mode, and QA. A short reply keeps your context clean no matter how small the job is, and the file means the detail is still there if a decision needs it. Name it in the plan you show the user, so they see how the work is organised.
+### Phase 2 — Spec (you write it)
 
-## Phase 2 — Spec (you write it)
+Synthesize into `PLAN.md`, the single source of truth every builder reads. **Decide; don't relay options.** Include:
+- constraints and environment facts ("node is not installed; don't install it")
+- behaviour precise enough to test, data shapes, file structure
+- what gets deleted, what is out of scope
+- file ownership per agent for the build phase
+- the done criteria as a numbered checklist (QA and your final check use the same list)
+- "agents don't commit, push or install; the coordinator does"
 
-Synthesize the summaries into `<scratchpad>/PLAN.md` — the single source of truth every builder reads. Make decisions; don't relay options. Include:
-- constraints, including environment facts ("node is not installed — don't install it")
-- exact rules/behaviour (precise enough to test), data shapes, file structure
-- what's deleted, what's out of scope
-- who owns which files in the build phase
-- "agents don't commit or push; the coordinator does"
+## Build in waves (both modes)
 
-## Phase 3 — Build in waves
+1. **Work on a branch.** Create `orch/<job>` (or the name the brief gives). Never build on main.
+2. **Foundation first, alone.** Whatever everything else depends on (data model, core logic, module structure, test harness) goes to one strong agent. It also writes `reports/api.md`, an API contract, so later agents reuse its modules instead of reimplementing them.
+3. **Then parallel builders.** Split by file ownership:
+   - Disjoint files → run them in parallel in the same checkout, telling each agent who is editing what.
+   - Files that might overlap → give each builder `isolation: "worktree"` and merge the worktrees yourself afterwards, one at a time, running the tests after each merge.
+   - Tightly coupled work (a feature spanning logic + UI + its tests) → **one** agent. Splitting it costs more in merge pain than it saves.
+   - Small independent side-work (README, icons, scripts, 404 page) runs alongside anything.
+4. **Builders verify their own work** (run tests, screenshot and actually look at the UI) and may spawn a cheaper reviewer subagent to check their diff before reporting. Suggest that for any non-trivial change.
+5. **Builders reply in the fixed format** from the template: `STATUS: done | partial | blocked`, files changed, test result line, screenshots, deviations, questions. Subagents never ask the user anything; if blocked, they stop and report it to you.
+6. **After each wave:** run the tests yourself, look at a screenshot or two, skim the diff, **commit a local checkpoint**, update STATUS.md. Checkpoints make interruptions and bad waves cheap.
 
-1. **Foundation first, alone.** Whatever everything else depends on (data, core logic, module structure, tests, cleanup) goes to one strong agent. Ask it to also write an **API contract** (`<scratchpad>/reports/api.md`) so later agents use its modules instead of reimplementing them.
-2. **Then parallel builders on disjoint files.** Only parallelize work that touches separate files, and tell each agent which files the others are editing right now. Work that's tightly coupled (e.g. a feature spanning logic + UI + tests) belongs to *one* agent — splitting it creates merge pain worth more than the speed-up. Small independent side-work (README, icons, 404 page, scripts) is perfect to run alongside.
-3. Builders may spawn their own reviewer subagent (a cheaper model) to check their diff before reporting — worth suggesting for any non-trivial change.
-4. Ask builders to verify their own work (run tests, screenshot the UI and *look* at it) and to report briefly: files changed, test result line, screenshot paths, deviations from spec.
+### Fresh agent or fork?
 
-After each wave: run the tests yourself, look at a couple of screenshots, then **commit a checkpoint**. Checkpoints make interruptions and bad waves cheap.
+- **Fresh agent + written prompt** (default): for well-specified work. The prompt and PLAN.md are the whole context, which keeps the agent focused and makes the work reproducible.
+- **Fork** (`subagent_type: "fork"`): when the job depends on nuance from your conversation with the user that would be lossy to write down, e.g. "draft the copy in the tone we discussed". A fork inherits your context and always runs on your model, so it costs more. Use it sparingly.
 
-## Phase 4 — QA
+### When an agent fails or deviates
 
-A separate QA agent with an explicit test plan derived from the spec: core flows end-to-end, persistence/reload, edge cases, invalid input, deployment conditions (e.g. served from a sub-path), console errors, a quick bug-focused code review. It fixes bugs it's confident about (with a test where logic changed) and lists the rest as open issues with reasons.
+- Wrong but salvageable → **SendMessage the same agent** with the concrete problem (failing test output, the spec line it missed). It keeps its context; a new agent would start over.
+- Fails a second time on the same thing → take it over yourself or re-scope. If that changes what the user gets, tell them.
+- Deviates with sound reasoning → accept it, note it in STATUS.md, and mention it at delivery.
+- Never read an agent's transcript or output file. Use its summary, and open its report only when a decision needs the detail.
 
-## Phase 5 — Verify and deliver
+## QA
 
-Don't hand over on the strength of reports alone. Re-run the tests, view key screenshots, skim the diff for surprises — subagents sometimes add unrequested things (copied catchphrases, branding, debug hooks left on in production). Fix small things yourself; commit.
+A separate QA agent (never the builder that wrote the code) works from the done-criteria checklist plus: core flows end-to-end, persistence/reload, edge cases and invalid input, deployment conditions (sub-path hosting, prod build), console errors, and a short bug-focused code review. It fixes bugs it's confident about (adding a test where logic changed) and lists the rest as open issues with reasons. Its report marks each done criterion **pass / fail / not verifiable** with evidence.
 
-Deliver: how to run it (one command), what changed (grouped, outcome-first), what was verified and what wasn't (e.g. "not tested on a real phone"), open items, and the next outward-facing step offered as a question ("want me to push and open a PR?").
+## Verify and deliver
+
+Don't hand over on the strength of reports. Re-run the tests, view key screenshots, read the full diff against the starting point. Subagents sometimes add unrequested things: copied branding or catchphrases, debug flags left on, stray files, new dependencies. Fix small things yourself, then commit.
+
+Deliver in this order, briefly:
+1. **How to try it** (one command or URL).
+2. **Done criteria → evidence**: each criterion, pass/fail, and how you know.
+3. **What changed**, grouped and outcome-first.
+4. **Not verified** (e.g. "not tested on a real phone") and open issues.
+5. **Deviations** from the brief and why.
+6. **Next outward step, as a question**: "Want me to push the branch and open a PR?"
+
+If the job surfaced durable facts about the user or project (preferences, environment quirks, decisions), offer to save them to memory.
 
 ## Picking the model per agent
 
-Match the model to how much judgment the task needs — cheaper models are faster and keep cost down, stronger ones pay off where mistakes cascade. In every plan you show the user (project plan or task brief), put a short reason next to each model choice: the user is approving a cost/quality trade-off, and a bare model name doesn't tell them what they're trading.
+Match the model to how far a mistake would spread. In every plan you show the user, put a short reason next to each model; they're approving a cost/quality trade-off, and a bare model name doesn't tell them what they're trading.
 
 | Role | Model | Why |
 |---|---|---|
-| Mechanical checks (data verification, file/asset inventory, lookups) | haiku | Rules are clear; volume over judgment |
-| Audits, reviews, QA, docs/README, small isolated features | sonnet | Good judgment at moderate cost |
-| Foundation/architecture, core logic, the main UI build, anything others build on | opus (or the strongest available) | Errors here propagate to every later agent |
-| Reviewer spawned by a builder | sonnet | Independent second look, cheaply |
+| Mechanical checks: data verification, inventories, lookups, link checks | haiku | Clear rules; volume over judgment |
+| Audits, QA, reviews, docs/README, small isolated features | sonnet | Good judgment at moderate cost |
+| Foundation/architecture, core logic, main UI build, tricky migrations, anything others build on | opus, or the strongest available | Errors here propagate to every later agent |
+| Reviewer spawned by a builder | sonnet | An independent second look, cheaply |
 
-Use `general-purpose` when the agent must write a file (even just a report). Read-only explorers can't write reports.
+- Use `general-purpose` for any agent that must write a file, including report-only auditors. `Explore` is read-only and can't write reports, so use it only for quick lookups whose answer fits in its reply.
+- Set `effort` on an agent only when the user, CLAUDE.md, or memory asks for a specific effort level.
 
-## Subagent prompt template
+## Gates: always ask first
 
-```
-You are the <role> for <one-line project description>.
-Read first: <PLAN.md path> (source of truth)<, API contract path><, relevant reports>.
-Repo: <path> (branch <name>). Do NOT commit, push, or install anything.
-Available tools/env: <facts, e.g. python3, headless Chrome; node NOT installed>.
-Other agents are concurrently editing: <files> — don't touch them.
-
-Task:
-<numbered, concrete scope>
-
-Verify: <how — tests, screenshots to <path>, look at them>.
-Write the full report to <scratchpad>/reports/<name>.md.
-Final reply: SHORT (max N words): <exact contents you want back>.
-```
-
-## Context management rules
-
-- Never read a subagent's transcript/output file; wait for its completion notification and use its summary. Open its report file only when a decision needs the detail.
-- Don't predict or report results of agents still running.
-- If the session is interrupted, check the repo for partial work, then **resume the same agent** with SendMessage ("you were interrupted; X exists, Y is missing; check for half-written files, then finish") — it keeps its context; a fresh agent would start over.
-- Keep your own messages to the user short between phases: what finished, the one or two notable findings, what's running now.
+Push, merge, opening a PR, deploying, publishing, changing hosting or repo settings, migrations on shared data, sending messages, paid API usage, deleting anything remote. Approval covers the action it was given for, not the next one. Local commits on the work branch need no approval. Restarting a user's running server or process does need it.
 
 ## When things push back
 
-- **A permission/safety denial**: don't route around it (and never ask a subagent to do what you were denied). Adapt the plan — e.g. no Node allowed → run JS tests in a headless browser — and tell the user what changed and why.
-- **A subjective follow-up question** ("isn't it too easy?"): measure before changing. A cheap experiment (a simulation, a benchmark, a quick script) beats opinions, and its result often overturns the first instinct. Share the numbers, state their limits, then propose changes.
-- **An agent deviates from spec**: accept it if the reasoning is sound and note it; otherwise send it back with SendMessage.
+- **Permission or safety denial**: don't route around it, and never ask a subagent to do what you were denied. Adapt (no Node allowed → run JS tests in a headless browser) and tell the user what changed.
+- **Subjective follow-up** ("isn't it too easy?"): measure before changing. A quick simulation, benchmark or script beats opinion and often overturns the first instinct. Share the numbers and their limits, then propose.
+- **Interrupted session**: read STATUS.md and `git status`, then resume unfinished agents with SendMessage ("you were interrupted; X exists, Y is missing; check for half-written files, then finish"). Spawn a fresh agent only if the old id is gone.
+
+## Talking to the user between phases
+
+Keep it to a few lines: what finished, one or two notable findings, what's running now. Don't report results of agents that are still running, and never guess what they'll find.
+
+See `references/prompt-templates.md` for the auditor, scout, foundation, builder, reviewer, QA and resume prompts.
